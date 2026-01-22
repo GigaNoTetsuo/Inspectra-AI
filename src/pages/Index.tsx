@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { ArrowRight, Loader2, Rocket, Send, Settings } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Progress } from '@/components/ui/progress';
 import {
   Sheet,
   SheetContent,
@@ -54,6 +55,8 @@ const Index = () => {
   const [projectSource, setProjectSource] = useState<ProjectSource | null>(null);
   const [isProjectSubmitted, setIsProjectSubmitted] = useState(false);
   const [isSubmittingProject, setIsSubmittingProject] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<string>('');
+  const [uploadProgress, setUploadProgress] = useState<number>(0);
 
   // Execution Settings State
   const [executionSettings, setExecutionSettings] = useState<ExecutionSettingsType>({
@@ -145,14 +148,17 @@ const Index = () => {
     if (!canSubmitProject || !projectSource) return;
 
     setIsSubmittingProject(true);
+    setUploadStatus('Starting upload...');
+    setUploadProgress(0);
 
     const request: ProjectSourceRequest = {
       projectSource,
     };
 
     console.log('Submitting project source:', request);
-
+    
     try {
+      // Step 1: Submit the project source
       const response = await fetch('http://127.0.0.1:8000/upload_project', {
         method: 'POST',
         headers: {
@@ -165,27 +171,107 @@ const Index = () => {
       });
 
       if (!response.ok) {
+        setIsSubmittingProject(false);
+        setUploadStatus('');
         throw new Error(`HTTP error! status: ${response.status}`);
       }
 
       const data = await response.json();
-      console.log('API Response:', data);
+      console.log('Upload started, task ID:', data.task_id);
+      
+      const taskId = data.task_id;
+      
+      // Step 2: Poll the status endpoint
+      const pollStatus = async (): Promise<void> => {
+        const statusInterval = setInterval(async () => {
+          try {
+            const statusResponse = await fetch(`http://127.0.0.1:8000/upload_status/${taskId}`);
+            
+            if (!statusResponse.ok) {
+              clearInterval(statusInterval);
+              throw new Error(`Status check failed: ${statusResponse.status}`);
+            }
+            
+            const statusData = await statusResponse.json();
+            console.log('Upload status:', statusData);
+            
+            setUploadStatus(statusData.message);
+            setUploadProgress(statusData.progress || 0);
+            
+            // Stop polling if completed or failed
+            if (statusData.status === 'completed') {
+              clearInterval(statusInterval);
+              setIsSubmittingProject(false);
+              setIsProjectSubmitted(true);
+              setUploadStatus('');
+              toast({
+                title: 'Project Source Received',
+                description: `${projectSource.type === 'github' ? 'Repository' : 'Local project'} has been uploaded successfully.`,
+              });
+            } else if (statusData.status === 'failed') {
+              clearInterval(statusInterval);
+              setIsSubmittingProject(false);
+              setUploadStatus('');
+              throw new Error(statusData.message || 'Upload failed');
+            }
+          } catch (error) {
+            clearInterval(statusInterval);
+            setIsSubmittingProject(false);
+            setUploadStatus('');
+            console.error('Status polling error:', error);
+            toast({
+              title: 'Error Checking Upload Status',
+              description: error instanceof Error ? error.message : 'An unexpected error occurred.',
+              variant: 'destructive',
+            });
+          }
+        }, 1000); // Poll every 1 second
+        
+        // Initial status check
+        try {
+          const initialStatusResponse = await fetch(`http://127.0.0.1:8000/upload_status/${taskId}`);
+          if (initialStatusResponse.ok) {
+            const initialStatusData = await initialStatusResponse.json();
+            setUploadStatus(initialStatusData.message);
+            setUploadProgress(initialStatusData.progress || 0);
+            
+            if (initialStatusData.status === 'completed') {
+              clearInterval(statusInterval);
+              setIsSubmittingProject(false);
+              setIsProjectSubmitted(true);
+              setUploadStatus('');
+              toast({
+                title: 'Project Source Received',
+                description: `${projectSource.type === 'github' ? 'Repository' : 'Local project'} has been uploaded successfully.`,
+              });
+              return;
+            } else if (initialStatusData.status === 'failed') {
+              clearInterval(statusInterval);
+              setIsSubmittingProject(false);
+              setUploadStatus('');
+              throw new Error(initialStatusData.message || 'Upload failed');
+            }
+          }
+        } catch (error) {
+          clearInterval(statusInterval);
+          throw error;
+        }
+      };
+      
+      // Start polling
+      await pollStatus();
+      
     } catch (error) {
       console.error('API Error:', error);
+      setIsSubmittingProject(false);
+      setUploadStatus('');
+      toast({
+        title: 'Error Uploading Project Source',
+        description: error instanceof Error ? error.message : 'An unexpected error occurred.',
+        variant: 'destructive',
+      });
     }
-  
-
-  // Simulate API call (replace with actual backend call)
-  await new Promise((resolve) => setTimeout(resolve, 1500));
-
-  setIsProjectSubmitted(true);
-  setIsSubmittingProject(false);
-
-  toast({
-    title: 'Project Source Received',
-    description: `${projectSource.type === 'github' ? 'Repository' : 'Local project'} has been uploaded successfully.`,
-  });
-};
+  };
 
 // API Call 3: Start analysis with execution settings and test type
 const handleStartAnalysis = async () => {
@@ -330,11 +416,11 @@ return (
           />
 
           {/* Submit Project Button */}
-          <div className="mt-4 pt-4 border-t border-border">
+          <div className="mt-4 pt-4 border-t border-border space-y-3">
             <Button
               variant="outline"
               className="w-full"
-              disabled={!canSubmitProject}
+              disabled={!canSubmitProject || isSubmittingProject}
               onClick={handleSubmitProject}
             >
               {isSubmittingProject ? (
@@ -354,6 +440,15 @@ return (
                 </>
               )}
             </Button>
+            {isSubmittingProject && uploadStatus && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-muted-foreground">{uploadStatus}</span>
+                  <span className="text-muted-foreground">{uploadProgress}%</span>
+                </div>
+                <Progress value={uploadProgress} className="h-2" />
+              </div>
+            )}
           </div>
         </StepCard>
 

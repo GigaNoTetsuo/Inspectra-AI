@@ -47,6 +47,14 @@ export const TEST_TYPE_INFO: Record<TestType, { name: string; description: strin
   },
 };
 
+// Directory structure from webhook
+export interface DirectoryNode {
+  name: string;
+  type: 'file' | 'folder';
+  path: string;
+  children?: DirectoryNode[];
+}
+
 export interface ProjectSource {
   type: ProjectSourceType;
   path: string;
@@ -54,6 +62,8 @@ export interface ProjectSource {
     files?: FileList;
     repoOwner?: string;
     repoName?: string;
+    directoryStructure?: DirectoryNode;
+    fileCount?: number;
   };
 }
 
